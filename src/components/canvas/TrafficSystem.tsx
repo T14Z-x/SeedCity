@@ -131,42 +131,7 @@ export function TrafficSystem({
       );
       dummy.updateMatrix();
       tailMesh.setMatrixAt(i, dummy.matrix);
-
-      // Street-level Car Cam mounted on hero vehicle #0
-      if (i === 0 && cameraMode === "car") {
-        camTargetPos.set(
-          x + fwdX * 0.16,
-          0.42 + DIORAMA_Y_OFFSET,
-          z + fwdZ * 0.16
-        );
-        camLookAt.set(
-          x + fwdX * 5.2,
-          1.15 + DIORAMA_Y_OFFSET,
-          z + fwdZ * 5.2
-        );
-
-        const jumped =
-          prevCameraModeRef.current !== "car" ||
-          prevHeroPosRef.current.distanceToSquared(camTargetPos) > 9;
-
-        if (jumped) {
-          camera.position.copy(camTargetPos);
-          smoothedLookAt.copy(camLookAt);
-        } else {
-          const alpha = 1 - Math.exp(-dt * 10);
-          camera.position.lerp(camTargetPos, alpha);
-          smoothedLookAt.lerp(camLookAt, alpha);
-        }
-        prevHeroPosRef.current.copy(camTargetPos);
-        camera.lookAt(smoothedLookAt);
-      }
     }
-
-    if (prevCameraModeRef.current === "car" && cameraMode === "orbit") {
-      camera.position.set(20, 16.5, 20);
-      camera.lookAt(0, 0.8, 0);
-    }
-    prevCameraModeRef.current = cameraMode;
 
     bodyMesh.instanceMatrix.needsUpdate = true;
     headMesh.instanceMatrix.needsUpdate = true;

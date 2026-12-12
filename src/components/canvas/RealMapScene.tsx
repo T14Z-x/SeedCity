@@ -618,42 +618,7 @@ export function RealMapScene({
       );
       dummy.updateMatrix();
       tailMesh.setMatrixAt(i, dummy.matrix);
-
-      // Street-level Car Cam driving down the real main avenue (vehicle #0)
-      if (i === 0 && cameraMode === "car") {
-        camTargetPos.set(
-          x + fx * 0.14,
-          0.36 + DIORAMA_Y_OFFSET,
-          z + fz * 0.14
-        );
-        camLookAt.set(
-          x + fx * 4.4,
-          0.95 + DIORAMA_Y_OFFSET,
-          z + fz * 4.4
-        );
-
-        const jumped =
-          prevCameraModeRef.current !== "car" ||
-          prevHeroPosRef.current.distanceToSquared(camTargetPos) > 6;
-
-        if (jumped) {
-          camera.position.copy(camTargetPos);
-          smoothedLookAt.copy(camLookAt);
-        } else {
-          const alpha = 1 - Math.exp(-dt * 8.5);
-          camera.position.lerp(camTargetPos, alpha);
-          smoothedLookAt.lerp(camLookAt, alpha);
-        }
-        prevHeroPosRef.current.copy(camTargetPos);
-        camera.lookAt(smoothedLookAt);
-      }
     }
-
-    if (prevCameraModeRef.current === "car" && cameraMode === "orbit") {
-      camera.position.set(20, 16.5, 20);
-      camera.lookAt(0, 0.8, 0);
-    }
-    prevCameraModeRef.current = cameraMode;
 
     bodyMesh.instanceMatrix.needsUpdate = true;
     headMesh.instanceMatrix.needsUpdate = true;

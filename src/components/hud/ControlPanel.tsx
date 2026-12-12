@@ -5,6 +5,7 @@ import {
   Car,
   Check,
   Cpu,
+  ExternalLink,
   Globe,
   Link2,
   Loader2,
@@ -20,7 +21,7 @@ import {
   Video,
 } from "lucide-react";
 import { THEME_PRESETS } from "@/lib/lighting";
-import { MAP_PRESETS } from "@/lib/realMap";
+import { buildStreetViewUrl, MAP_PRESETS } from "@/lib/realMap";
 import type { CityParams, ThemePreset } from "@/lib/types";
 import { buildShareUrl, formatTimeOfDay } from "@/lib/urlSync";
 
@@ -253,6 +254,16 @@ export function ControlPanel({
               <span>Labels</span>
             </button>
           </div>
+
+          <a
+            href={buildStreetViewUrl(params.mapLat, params.mapLon, 90)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 transition-colors hover:border-sky-400/40 hover:bg-sky-500/15 hover:text-sky-200"
+          >
+            <ExternalLink className="h-3 w-3" />
+            <span>Open Street View Here</span>
+          </a>
 
           {mapError && (
             <p className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[10px] text-rose-300">

@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { buildStreetViewUrl, dioramaToLatLon } from "@/lib/realMap";
 import type {
   CityParams,
   RealMapData,
@@ -14,7 +15,9 @@ import {
   parseParamsFromSearch,
   syncParamsToUrl,
 } from "@/lib/urlSync";
+import type { CarPovMode, DriveTelemetry } from "./canvas/PlayerCar";
 import { ControlPanel } from "./hud/ControlPanel";
+import { DrivingHud } from "./hud/DrivingHud";
 import { StudioHeader } from "./hud/StudioHeader";
 import { TelemetryFooter } from "./hud/TelemetryFooter";
 
@@ -38,6 +41,16 @@ export function CityStudio() {
   const [realMapData, setRealMapData] = useState<RealMapData | null>(null);
   const [mapLoading, setMapLoading] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
+  const [carPov, setCarPov] = useState<CarPovMode>("hood");
+  const [carAutopilot, setCarAutopilot] = useState(true);
+  const [soundEnabled, setSoundEnabled] = useState(false);
+  const [driveTelemetry, setDriveTelemetry] = useState<DriveTelemetry>({
+    speedKmh: 42,
+    headingDeg: 0,
+    isBraking: false,
+    carX: 0,
+    carZ: 0,
+  });
   const [telemetry, setTelemetry] = useState<TelemetryData>({
     fps: 60,
     buildingCount: 0,
@@ -95,12 +108,19 @@ export function CityStudio() {
     return () => controller.abort();
   }, [params.mode, params.mapLat, params.mapLon, params.mapLabel]);
 
-  // Allow pressing Escape to exit Helicopter or Car View
+  // Keyboard shortcuts while in Helicopter or Car View (Esc exit, C switch POV, M audio)
   useEffect(() => {
     if (params.cameraMode === "orbit") return;
     const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+
       if (e.key === "Escape") {
         setParams((prev) => ({ ...prev, cameraMode: "orbit" }));
+      } else if (params.cameraMode === "car" && e.code === "KeyC") {
+        setCarPov((prev) => (prev === "hood" ? "chase" : "hood"));
+      } else if (params.cameraMode === "car" && e.code === "KeyM") {
+        setSoundEnabled((prev) => !prev);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -155,6 +175,14 @@ export function CityStudio() {
     }
   }, []);
 
+  const handleManualTakeover = useCallback(() => {
+    setCarAutopilot(false);
+  }, []);
+
+  const handleDriveTelemetry = useCallback((data: DriveTelemetry) => {
+    setDriveTelemetry(data);
+  }, []);
+
   const handleTelemetry = useCallback((data: TelemetryData) => {
     setTelemetry(data);
   }, []);
@@ -164,6 +192,11 @@ export function CityStudio() {
       <CityCanvas
         params={params}
         realMapData={realMapData}
+        carPov={carPov}
+        carAutopilot={carAutopilot}
+        soundEnabled={soundEnabled}
+        onManualTakeover={handleManualTakeover}
+        onDriveTelemetry={handleDriveTelemetry}
         onTelemetry={handleTelemetry}
       />
 
@@ -187,6 +220,13 @@ export function CityStudio() {
 
       <TelemetryFooter telemetry={telemetry} />
 
+      {params.mode === "realmap" && mapLoading && (
+        <div className="pointer-events-none fixed top-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2.5 rounded-xl border border-white/15 bg-[#09090B]/85 px-4 py-2 text-xs text-zinc-200 shadow-[0_12px_32px_rgba(0,0,0,0.6)] backdrop-blur-md">
+          <span className="h-2 w-2 animate-ping rounded-full bg-sky-400" />
+          <span>Loading {params.mapLabel} from OpenStreetMap...</span>
+        </div>
+      )}
+
       {params.cameraMode === "helicopter" && (
         <div className="pointer-events-auto fixed right-5 bottom-5 z-20 flex items-center gap-3 rounded-xl border border-emerald-400/25 bg-[#09090B]/80 px-3.5 py-2 text-[11px] text-zinc-200 shadow-[0_12px_32px_rgba(0,0,0,0.55)] backdrop-blur-md">
           <span className="flex items-center gap-2 font-mono tracking-[0.1em] text-emerald-300 uppercase">
@@ -209,23 +249,36 @@ export function CityStudio() {
       )}
 
       {params.cameraMode === "car" && (
-        <div className="pointer-events-auto fixed right-5 bottom-5 z-20 flex items-center gap-3 rounded-xl border border-amber-400/25 bg-[#09090B]/80 px-3.5 py-2 text-[11px] text-zinc-200 shadow-[0_12px_32px_rgba(0,0,0,0.55)] backdrop-blur-md">
-          <span className="flex items-center gap-2 font-mono tracking-[0.1em] text-amber-300 uppercase">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400 shadow-[0_0_8px_#fbbf24]" />
-            CAR-CAM // STREET
-          </span>
-          <span className="h-3 w-px bg-white/15" aria-hidden="true" />
-          <span className="font-mono text-zinc-400 tabular-nums">
-            42 KM/H
-          </span>
-          <button
-            type="button"
-            onClick={() => handlePatch({ cameraMode: "orbit" })}
-            className="ml-1 cursor-pointer rounded-md border border-white/15 bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium text-zinc-200 transition-colors hover:bg-white/[0.14]"
-          >
-            Exit (Esc)
-          </button>
-        </div>
+        <DrivingHud
+          telemetry={driveTelemetry}
+          carPov={carPov}
+          autopilot={carAutopilot}
+          soundEnabled={soundEnabled}
+          streetViewUrl={
+            params.mode === "realmap"
+              ? (() => {
+                  const gps = dioramaToLatLon(
+                    driveTelemetry.carX,
+                    driveTelemetry.carZ,
+                    params.mapLat,
+                    params.mapLon,
+                    realMapData?.radiusMeters ?? 380
+                  );
+                  return buildStreetViewUrl(
+                    gps.lat,
+                    gps.lon,
+                    driveTelemetry.headingDeg
+                  );
+                })()
+              : null
+          }
+          onTogglePov={() =>
+            setCarPov((prev) => (prev === "hood" ? "chase" : "hood"))
+          }
+          onToggleAutopilot={() => setCarAutopilot((prev) => !prev)}
+          onToggleSound={() => setSoundEnabled((prev) => !prev)}
+          onExit={() => handlePatch({ cameraMode: "orbit" })}
+        />
       )}
     </main>
   );

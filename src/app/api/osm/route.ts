@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { NextResponse } from "next/server";
 import type {
   OsmAreaPolygon,
@@ -9,12 +11,14 @@ import type {
 
 const OVERPASS_ENDPOINTS = [
   "https://overpass-api.de/api/interpreter",
-  "https://overpass.kumi.systems/api/interpreter",
+  "https://overpass.private.coffee/api/interpreter",
   "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
 ] as const;
 
 const HALF_EXTENT = 10.9; // Slight inset inside the 22x22 city extent on the 24x24 plinth
-const CACHE_TTL_MS = 1000 * 60 * 60; // 1 hour
+const CACHE_TTL_MS = 1000 * 60 * 60 * 24; // 24 hours
+const DISK_CACHE_DIR = path.join(process.cwd(), ".cache", "osm");
 
 interface CacheEntry {
   data: RealMapData;
@@ -22,6 +26,31 @@ interface CacheEntry {
 }
 
 const mapCache = new Map<string, CacheEntry>();
+
+function readDiskCache(key: string): RealMapData | null {
+  try {
+    const file = path.join(DISK_CACHE_DIR, `${key}.json`);
+    if (!fs.existsSync(file)) return null;
+    const stat = fs.statSync(file);
+    if (Date.now() - stat.mtimeMs > CACHE_TTL_MS) return null;
+    return JSON.parse(fs.readFileSync(file, "utf8")) as RealMapData;
+  } catch {
+    return null;
+  }
+}
+
+function writeDiskCache(key: string, data: RealMapData): void {
+  try {
+    fs.mkdirSync(DISK_CACHE_DIR, { recursive: true });
+    fs.writeFileSync(
+      path.join(DISK_CACHE_DIR, `${key}.json`),
+      JSON.stringify(data),
+      "utf8"
+    );
+  } catch {
+    // Non-fatal if filesystem is read-only
+  }
+}
 
 interface OverpassGeomPoint {
   lat: number;
@@ -134,37 +163,50 @@ function classifyRoad(highway: string): {
   }
 }
 
-async function fetchOverpass(query: string): Promise<OverpassResponse> {
-  let lastError: Error | null = null;
-
-  for (const endpoint of OVERPASS_ENDPOINTS) {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 16000);
-    try {
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded",
-          "User-Agent": "SeedCityDiorama/1.0 (https://localhost)",
-        },
-        body: `data=${encodeURIComponent(query)}`,
-        signal: controller.signal,
-      });
-      clearTimeout(timeoutId);
-
-      if (!res.ok) {
-        lastError = new Error(`Overpass HTTP ${res.status} from ${endpoint}`);
-        continue;
-      }
-
-      return (await res.json()) as OverpassResponse;
-    } catch (err) {
-      clearTimeout(timeoutId);
-      lastError = err instanceof Error ? err : new Error(String(err));
+async function fetchSingleOverpass(
+  endpoint: string,
+  query: string,
+  timeoutMs: number
+): Promise<OverpassResponse> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "User-Agent": "SeedCityDiorama/1.0 (https://localhost)",
+      },
+      body: `data=${encodeURIComponent(query)}`,
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} from ${endpoint}`);
     }
+    return (await res.json()) as OverpassResponse;
+  } catch (err) {
+    clearTimeout(timeoutId);
+    throw err instanceof Error ? err : new Error(String(err));
   }
+}
 
-  throw lastError ?? new Error("All Overpass endpoints failed");
+async function fetchOverpass(query: string): Promise<OverpassResponse> {
+  // Race the fastest Overpass mirrors in parallel so a slow/rate-limited mirror
+  // never stalls map loading for 15-30 seconds.
+  try {
+    return await Promise.any(
+      OVERPASS_ENDPOINTS.map((endpoint) =>
+        fetchSingleOverpass(endpoint, query, 25000)
+      )
+    );
+  } catch (aggErr) {
+    if (aggErr instanceof AggregateError && aggErr.errors.length > 0) {
+      const first = aggErr.errors[0];
+      throw first instanceof Error ? first : new Error(String(first));
+    }
+    throw new Error("All Overpass mirrors failed or timed out");
+  }
 }
 
 export async function GET(request: Request) {
@@ -190,6 +232,12 @@ export async function GET(request: Request) {
     return NextResponse.json(cached.data);
   }
 
+  const diskCached = readDiskCache(cacheKey);
+  if (diskCached) {
+    mapCache.set(cacheKey, { data: diskCached, fetchedAt: Date.now() });
+    return NextResponse.json(diskCached);
+  }
+
   const metersPerDegLat = 111320;
   const metersPerDegLon = 111320 * Math.cos((lat * Math.PI) / 180);
   const dLat = radius / metersPerDegLat;
@@ -202,7 +250,7 @@ export async function GET(request: Request) {
   const bbox = `${south},${west},${north},${east}`;
 
   const query = `
-    [out:json][timeout:15];
+    [out:json][timeout:25];
     (
       way["building"](${bbox});
       way["highway"~"^(motorway|trunk|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|residential|unclassified|living_street|service)$"](${bbox});
@@ -213,7 +261,7 @@ export async function GET(request: Request) {
       node["name"]["amenity"~"^(university|college|hospital|mosque|marketplace|school)$"](${bbox});
       node["name"]["place"~"^(suburb|neighbourhood|quarter)$"](${bbox});
     );
-    out body geom;
+    out tags geom qt;
   `;
 
   try {
@@ -467,6 +515,7 @@ export async function GET(request: Request) {
     };
 
     mapCache.set(cacheKey, { data: result, fetchedAt: Date.now() });
+    writeDiskCache(cacheKey, result);
     return NextResponse.json(result);
   } catch (err) {
     const message =

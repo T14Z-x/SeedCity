@@ -10,21 +10,37 @@ import { computeLightingState } from "@/lib/lighting";
 import type { CityParams, RealMapData, TelemetryData } from "@/lib/types";
 import { DioramaBase } from "./DioramaBase";
 import { Helicopter } from "./Helicopter";
+import {
+  PlayerCar,
+  type CarPovMode,
+  type DriveTelemetry,
+} from "./PlayerCar";
 import { ProceduralBuildings } from "./ProceduralBuildings";
 import { RealMapScene } from "./RealMapScene";
 import { SceneLighting } from "./SceneLighting";
+import { StreetDetails } from "./StreetDetails";
 import { TelemetryTracker } from "./TelemetryTracker";
 import { TrafficSystem } from "./TrafficSystem";
 
 interface CityCanvasProps {
   params: CityParams;
   realMapData: RealMapData | null;
+  carPov: CarPovMode;
+  carAutopilot: boolean;
+  soundEnabled: boolean;
+  onManualTakeover: () => void;
+  onDriveTelemetry: (data: DriveTelemetry) => void;
   onTelemetry: (data: TelemetryData) => void;
 }
 
 export function CityCanvas({
   params,
   realMapData,
+  carPov,
+  carAutopilot,
+  soundEnabled,
+  onManualTakeover,
+  onDriveTelemetry,
   onTelemetry,
 }: CityCanvasProps) {
   const city = useMemo(
@@ -89,6 +105,26 @@ export function CityCanvas({
               />
             </>
           )}
+          <StreetDetails
+            city={city}
+            realMapData={realMapData}
+            isRealMap={isRealMap}
+            preset={params.preset}
+            lighting={lighting}
+          />
+          <PlayerCar
+            city={city}
+            realMapData={realMapData}
+            isRealMap={isRealMap}
+            preset={params.preset}
+            lighting={lighting}
+            cameraMode={params.cameraMode}
+            carPov={carPov}
+            autopilot={carAutopilot}
+            soundEnabled={soundEnabled}
+            onManualTakeover={onManualTakeover}
+            onDriveTelemetry={onDriveTelemetry}
+          />
           <Helicopter
             maxHeight={isRealMap ? Math.min(6.2, params.maxHeight * 0.72) : params.maxHeight}
             preset={params.preset}
